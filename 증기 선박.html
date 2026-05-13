@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>증기 선박 에너지 시스템 통합 시뮬레이션</title>
+    <style>
+        body { font-family: 'Malgun Gothic', sans-serif; background-color: #020617; color: white; display: flex; flex-direction: column; align-items: center; margin: 0; overflow: hidden; }
+        canvas { background: linear-gradient(to bottom, #0f172a 60%, #1e3a8a 60%, #172554 100%); }
+        .ui-panel { position: absolute; bottom: 20px; width: 90%; background: rgba(15, 23, 42, 0.9); padding: 20px; border-radius: 15px; border: 1px solid #334155; backdrop-filter: blur(10px); }
+        .dashboard { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 15px; }
+        .status-card { background: #1e293b; padding: 10px; border-radius: 8px; text-align: center; border-bottom: 3px solid #ef4444; }
+        .highlight { color: #fbbf24; font-weight: bold; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <h2 style="margin-top: 10px;">🚢 증기 선박 시스템: 보일러(연소) → 실린더(동력) → 프로펠러(추진)</h2>
+    <canvas id="mainCanvas"></canvas>
+    
+    <div class="ui-panel">
+        <div class="dashboard">
+            <div class="status-card">보일러 상태: <span id="boilerStatus" class="highlight">가열 중</span></div>
+            <div class="status-card">증기 압력: <span id="pressureVal" class="highlight">0</span> psi</div>
+            <div class="status-card">피스톤 행정: <span id="strokeLabel" class="highlight">-</span></div>
+            <div class="status-card">선박 속도: <span id="speedLabel" class="highlight">0</span> knots</div>
+        </div>
+        <input type="range" id="throttle" min="0" max="100" value="35">
+        <p style="font-size: 13px; color: #94a3b8; margin-top: 10px; text-align: center;">
+            <b>에너지 흐름:</b> 석탄 연소열 → 물 증발(증기 생성) → <span class="highlight">증기 분출</span> → 피스톤 왕복 → 축 회전 → 추진
+        </p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('mainCanvas');
+        const ctx = canvas.getContext('2d');
+        const throttle = document.getElementById('throttle');
+        const pressureVal = document.getElementById('pressureVal');
+        const strokeLabel = document.getElementById('strokeLabel');
+        const speedLabel = document.getElementById('speedLabel');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight * 0.75;
+
+        let angle = 0;
+        let waveOffset = 0;
+        let steamParticles = [];
+        let fireParticles = [];
+
+        class Particle {
+            constructor(x, y, vx, vy, color, lifeDec) {
+                this.x = x; this.y = y; this.vx = vx; this.vy = vy;
+                this.color = color; this.life = 1.0; this.lifeDec = lifeDec;
+            }
+            update() { this.x += this.vx; this.y += this.vy; this.life -= this.lifeDec; }
+            draw() {
+                ctx.fillStyle = this.color.replace('ALPHA', this.life);
+                ctx.beginPath(); ctx.arc(this.x, this.y, 4, 0, Math.PI*2); ctx.fill();
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            let pwr = throttle.value * 0.0007;
+            angle += pwr;
+            waveOffset += throttle.value * 0.15;
+            
+            let currentPressure = Math.floor(throttle.value * 1.8);
+            pressureVal.innerText = currentPressure;
+            speedLabel.innerText = Math.floor(throttle.value * 0.22);
+
+            const cx = canvas.width / 2 + 50; // 엔진 위치
+            const bx = cx + 250; // 보일러 위치
+            const cy = 300;
+            const r = 45, l = 150;
+
+            // 1. 파도 (이동 효과)
+            ctx.fillStyle = "#1d4ed8";
+            for(let j=0; j<2; j++) {
+                ctx.globalAlpha = 0.5 + (j*0.3);
+                ctx.beginPath();
+                for(let i=0; i<=canvas.width; i+=30) {
+                    let s = Math.sin((i + waveOffset * (j+1)) * 0.01) * 12;
+                    ctx.lineTo(i, canvas.height * 0.68 + s + (j*15));
+                }
+                ctx.lineTo(canvas.width, canvas.height); ctx.lineTo(0, canvas.height); ctx.fill();
+            }
+            ctx.globalAlpha = 1.0;
+
+            // 2. 선박 실루엣
+            ctx.fillStyle = "#334155";
+            ctx.beginPath();
+            ctx.moveTo(cx - 500, cy + 180); ctx.lineTo(cx + 400, cy + 180);
+            ctx.lineTo(cx + 450, cy - 80); ctx.lineTo(cx - 550, cy - 80);
+            ctx.closePath(); ctx.fill();
+
+            // 3. 보일러(Boiler) 구동부
+            ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 4;
+            ctx.strokeRect(bx - 60, cy - 50, 120, 120); // 보일러 외벽
+            ctx.fillStyle = "#1e293b"; ctx.fillRect(bx - 55, cy - 45, 110, 110);
+            
+            // 아궁이 불꽃 효과
+            if(throttle.value > 0) {
+                if(Math.random() > 0.5) fireParticles.push(new Particle(bx, cy + 50, (Math.random()-0.5)*4, -Math.random()*3, "rgba(239, 68, 68, ALPHA)", 0.05));
+            }
+            fireParticles = fireParticles.filter(p => p.life > 0);
+            fireParticles.forEach(p => { p.update(); p.draw(); });
+
+            // 증기 파이프 (보일러 -> 실린더)
+            ctx.beginPath(); ctx.moveTo(bx - 60, cy - 20); ctx.lineTo(cx + 70, cy - 150);
+            ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 10; ctx.stroke();
+
+            // 4. 실린더 및 증기 물리 동기화
+            ctx.strokeRect(cx - 70, cy - 220, 140, 160); // 실린더
+            let pistonY = cy + Math.cos(angle) * r - Math.sqrt(l*l - Math.pow(Math.sin(angle)*r, 2)) - 80;
+            let movingDown = Math.sin(angle) > 0;
+
+            if (movingDown && Math.cos(angle) > 0.3) {
+                strokeLabel.innerText = "상부 팽창";
+                if(Math.random() > 0.3) steamParticles.push(new Particle(cx, cy - 215, (Math.random()-0.5)*2, 6, "rgba(255, 255, 255, ALPHA)", 0.04));
+            } else if (!movingDown && Math.cos(angle) < -0.3) {
+                strokeLabel.innerText = "하부 팽창";
+                if(Math.random() > 0.3) steamParticles.push(new Particle(cx, cy - 65, (Math.random()-0.5)*2, -6, "rgba(255, 255, 255, ALPHA)", 0.04));
+            }
+            steamParticles = steamParticles.filter(p => p.life > 0);
+            steamParticles.forEach(p => { p.update(); p.draw(); });
+
+            // 5. 피스톤 및 기계적 연결
+            ctx.fillStyle = "#e2e8f0"; ctx.fillRect(cx - 65, pistonY, 130, 30); // 피스톤
+            let crankX = cx + Math.sin(angle) * r;
+            let crankY = cy + Math.cos(angle) * r;
+            ctx.beginPath(); ctx.moveTo(cx, pistonY + 30); ctx.lineTo(crankX, crankY);
+            ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 8; ctx.stroke();
+
+            // 6. 추진축 및 프로펠러
+            ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - 520, cy + 150);
+            ctx.strokeStyle = "silver"; ctx.lineWidth = 12; ctx.stroke();
+            ctx.save();
+            ctx.translate(cx - 520, cy + 150); ctx.rotate(angle * 5);
+            for(let i=0; i<3; i++) {
+                ctx.rotate((Math.PI*2)/3); ctx.fillStyle = "#fbbf24";
+                ctx.beginPath(); ctx.ellipse(0, 25, 10, 35, 0, 0, Math.PI*2); ctx.fill();
+            }
+            ctx.restore();
+
+            requestAnimationFrame(draw);
+        }
+        draw();
+    </script>
+</body>
+</html>
